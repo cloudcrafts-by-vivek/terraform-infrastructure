@@ -20,6 +20,15 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3 # Pin to a full commit SHA in production
+
+      - name: Debug WIF claims and target config
+       run: |
+         echo "=== OIDC JWT Claims ==="
+         curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+           | python3 -c 'import sys, json, base64; tok = json.load(sys.stdin)["value"].split(".")[1]; tok += "=" * (-len(tok) % 4); c = json.loads(base64.urlsafe_b64decode(tok)); print(json.dumps({k: c.get(k) for k in ("sub", "repository", "repository_owner_id", "environment", "ref")}, indent=2))'
+  
+         echo "=== Generated WIF Config Targets ==="
+         python3 -c 'import json, os; d = json.load(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])); print(json.dumps({"audience": d.get("audience"), "service_account_impersonation_url": d.get("service_account_impersonation_url")}, indent=2))'
       - name: Verify GCP Identity
         run: |
           gcloud auth print-access-token > /dev/null && echo "WIF OAuth token minted successfully"
