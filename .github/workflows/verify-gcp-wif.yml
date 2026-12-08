@@ -1,0 +1,26 @@
+name: Verify GCP WIF Authentication
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7 # Pin to a full commit SHA in production
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3 # Pin to a full commit SHA in production
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3 # Pin to a full commit SHA in production
+      - name: Verify GCP Identity
+        run: |
+          gcloud auth list
+          gcloud projects describe "${{ vars.GCP_PROJECT_ID }}" --format="value(projectId,projectNumber,lifecycleState)"
