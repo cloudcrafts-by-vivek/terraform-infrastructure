@@ -22,5 +22,5 @@ jobs:
         uses: google-github-actions/setup-gcloud@v3 # Pin to a full commit SHA in production
       - name: Verify GCP Identity
         run: |
-          gcloud auth list
-          gcloud projects describe "${{ vars.GCP_PROJECT_ID }}" --format="value(projectId,projectNumber,lifecycleState)"
+          gcloud auth print-access-token > /dev/null && echo "WIF OAuth token minted successfully"
+          gcloud projects describe "${{ vars.GCP_PROJECT_ID }}" --format="table(projectId,projectNumber,lifecycleState)"
