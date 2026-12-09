@@ -1,0 +1,302 @@
+name: Terraform Deployment Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "terraform-inputs/**"
+      - ".terraform-version"
+      - ".github/workflows/terraform-deploy.yml"
+      - ".github/workflows/_terraform-env.yml"
+
+  workflow_dispatch:
+    inputs:
+      start_env:
+        description: "Start environment for sequential promotion"
+        type: choice
+        required: true
+        default: "dev"
+        options:
+          - dev
+          - stg
+          - prod
+      end_env:
+        description: "End environment for sequential promotion (inclusive)"
+        type: choice
+        required: true
+        default: "dev"
+        options:
+          - dev
+          - stg
+          - prod
+      branch:
+        description: "Target branch to checkout (must be 'main' for apply)"
+        type: string
+        required: true
+        default: "main"
+      action:
+        description: "Terraform action to execute"
+        type: choice
+        required: true
+        default: "plan"
+        options:
+          - plan
+          - apply
+      refresh_only:
+        description: "Run drift-check only (-refresh-only)"
+        type: boolean
+        required: false
+        default: false
+      confirm_prod_apply:
+        description: "Type APPLY-PROD to permit prod apply"
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+env:
+  TF_ROOT_DIR: "modules"
+  TF_INPUTS_DIR: "terraform-inputs" # Change to "terraform inputs" if folder has a space
+
+jobs:
+  # ===========================================================================
+  # 1. VALIDATE INPUTS, GUARDRAILS & ENVIRONMENT RANGE FLAGS
+  # ===========================================================================
+  prepare:
+    name: Prepare & Validate Guardrails
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run_dev: ${{ steps.calc.outputs.run_dev }}
+      run_stg: ${{ steps.calc.outputs.run_stg }}
+      run_prod: ${{ steps.calc.outputs.run_prod }}
+      action: ${{ steps.calc.outputs.action }}
+      target_ref: ${{ steps.calc.outputs.target_ref }}
+      tf_version: ${{ steps.calc.outputs.tf_version }}
+      tf_root_dir: ${{ steps.calc.outputs.tf_root_dir }}
+      tf_inputs_dir: ${{ steps.calc.outputs.tf_inputs_dir }}
+
+    steps:
+      - name: Checkout workflow ref
+        uses: actions/checkout@v7 # Pin to full 40-char commit SHA in production
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          persist-credentials: false
+
+      - name: Resolve environment range and enforce guardrails
+        id: calc
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_VAL: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          INPUT_START_ENV: ${{ inputs.start_env }}
+          INPUT_END_ENV: ${{ inputs.end_env }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_CONFIRM_PROD: ${{ inputs.confirm_prod_apply }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys
+
+          order = ["dev", "stg", "prod"]
+          event = os.environ["EVENT_NAME"]
+          git_ref = os.environ["GITHUB_REF_VAL"]
+          tf_root_dir = os.environ["TF_ROOT_DIR"].strip("/")
+          tf_inputs_dir = os.environ["TF_INPUTS_DIR"].strip("/")
+
+          if not pathlib.Path(tf_root_dir).is_dir():
+              sys.exit(f"Root module directory not found: {tf_root_dir}")
+          if not pathlib.Path(tf_inputs_dir).is_dir():
+              sys.exit(f"Inputs directory not found: {tf_inputs_dir}")
+
+          if event == "pull_request":
+              action = "plan"
+              target_ref = ""
+              base_ref = os.environ.get("BASE_REF", "main")
+              diff = subprocess.check_output(
+                  ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
+                  text=True,
+              ).splitlines()
+
+              touched = set()
+              root_changed = False
+              for f in diff:
+                  if f.startswith(f"{tf_root_dir}/") or f == ".terraform-version":
+                      root_changed = True
+                  for env_name in order:
+                      if f.startswith(f"{tf_inputs_dir}/{env_name}/"):
+                          touched.add(env_name)
+
+              if root_changed or not touched:
+                  touched.add("dev")
+              selected = [e for e in order if e in touched]
+          else:
+              start_env = os.environ["INPUT_START_ENV"]
+              end_env = os.environ["INPUT_END_ENV"]
+              action = os.environ["INPUT_ACTION"]
+              target_ref = os.environ["INPUT_BRANCH"].strip()
+              confirm_prod = os.environ.get("INPUT_CONFIRM_PROD", "").strip()
+
+              si, ei = order.index(start_env), order.index(end_env)
+              if si > ei:
+                  sys.exit(f"Invalid range: start_env '{start_env}' is after end_env '{end_env}'.")
+              selected = order[si : ei + 1]
+
+              if action == "apply":
+                  if git_ref != "refs/heads/main" or target_ref != "main":
+                      sys.exit(
+                          "Guardrail blocked apply: dispatch from 'main' with branch='main'."
+                      )
+                  if "prod" in selected and confirm_prod != "APPLY-PROD":
+                      sys.exit(
+                          "Guardrail blocked prod apply: set confirm_prod_apply to 'APPLY-PROD'."
+                      )
+
+          for env_name in selected:
+              env_path = pathlib.Path(tf_inputs_dir) / env_name
+              if not env_path.is_dir():
+                  sys.exit(f"Missing inputs folder for environment '{env_name}': {env_path}")
+
+          ver_file = pathlib.Path(".terraform-version")
+          tf_version = ver_file.read_text().strip() if ver_file.exists() else "1.17.3"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"run_dev={'true' if 'dev' in selected else 'false'}\n")
+              out.write(f"run_stg={'true' if 'stg' in selected else 'false'}\n")
+              out.write(f"run_prod={'true' if 'prod' in selected else 'false'}\n")
+              out.write(f"action={action}\n")
+              out.write(f"target_ref={target_ref}\n")
+              out.write(f"tf_version={tf_version}\n")
+              out.write(f"tf_root_dir={tf_root_dir}\n")
+              out.write(f"tf_inputs_dir={tf_inputs_dir}\n")
+
+          print(f"Promotion Sequence: {' -> '.join(selected)} | Action: {action} | TF: {tf_version}")
+          PY
+
+  # ===========================================================================
+  # 2. SHIFT-LEFT STATIC CHECKS (RUNS ONCE BEFORE ANY ENVIRONMENT)
+  # ===========================================================================
+  static_checks:
+    name: Format, Validate & IaC Security Checks
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@v7 # Pin to full commit SHA in production
+        with:
+          ref: ${{ needs.prepare.outputs.target_ref }}
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4 # Pin to full commit SHA in production
+        with:
+          terraform_version: ${{ needs.prepare.outputs.tf_version }}
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive -diff
+
+      - name: Validate root module syntax
+        working-directory: ${{ needs.prepare.outputs.tf_root_dir }}
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Run Trivy IaC misconfiguration scan
+        uses: aquasecurity/trivy-action@0.30.0 # Pin to full commit SHA in production
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  # ===========================================================================
+  # 3. STAGE 1 — DEV (PLAN -> ISSUE APPROVAL -> APPLY)
+  # ===========================================================================
+  deploy_dev:
+    name: Stage 1 — DEV
+    needs: [prepare, static_checks]
+    if: needs.prepare.outputs.run_dev == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/_terraform-env.yml
+    with:
+      env: dev
+      action: ${{ needs.prepare.outputs.action }}
+      target_ref: ${{ needs.prepare.outputs.target_ref }}
+      tf_version: ${{ needs.prepare.outputs.tf_version }}
+      tf_root_dir: ${{ needs.prepare.outputs.tf_root_dir }}
+      tf_inputs_dir: ${{ needs.prepare.outputs.tf_inputs_dir }}
+      refresh_only: ${{ inputs.refresh_only || false }}
+      min_approvals: 1
+      exclude_initiator: false
+      approval_timeout_minutes: 60
+
+  # ===========================================================================
+  # 4. STAGE 2 — STG (STARTS ONLY AFTER DEV COMPLETES OR IS SKIPPED)
+  # ===========================================================================
+  deploy_stg:
+    name: Stage 2 — STG
+    needs: [prepare, static_checks, deploy_dev]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.static_checks.result == 'success' &&
+      needs.prepare.outputs.run_stg == 'true' &&
+      (needs.deploy_dev.result == 'success' || needs.deploy_dev.result == 'skipped')
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/_terraform-env.yml
+    with:
+      env: stg
+      action: ${{ needs.prepare.outputs.action }}
+      target_ref: ${{ needs.prepare.outputs.target_ref }}
+      tf_version: ${{ needs.prepare.outputs.tf_version }}
+      tf_root_dir: ${{ needs.prepare.outputs.tf_root_dir }}
+      tf_inputs_dir: ${{ needs.prepare.outputs.tf_inputs_dir }}
+      refresh_only: ${{ inputs.refresh_only || false }}
+      min_approvals: 1
+      exclude_initiator: false # Set true once multiple reviewers are active
+      approval_timeout_minutes: 120
+
+  # ===========================================================================
+  # 5. STAGE 3 — PROD (STARTS ONLY AFTER STG COMPLETES OR IS SKIPPED)
+  # ===========================================================================
+  deploy_prod:
+    name: Stage 3 — PROD
+    needs: [prepare, static_checks, deploy_dev, deploy_stg]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.static_checks.result == 'success' &&
+      needs.prepare.outputs.run_prod == 'true' &&
+      (needs.deploy_dev.result == 'success' || needs.deploy_dev.result == 'skipped') &&
+      (needs.deploy_stg.result == 'success' || needs.deploy_stg.result == 'skipped')
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/_terraform-env.yml
+    with:
+      env: prod
+      action: ${{ needs.prepare.outputs.action }}
+      target_ref: ${{ needs.prepare.outputs.target_ref }}
+      tf_version: ${{ needs.prepare.outputs.tf_version }}
+      tf_root_dir: ${{ needs.prepare.outputs.tf_root_dir }}
+      tf_inputs_dir: ${{ needs.prepare.outputs.tf_inputs_dir }}
+      refresh_only: ${{ inputs.refresh_only || false }}
+      min_approvals: 1         # Increase to 2+ in multi-engineer orgs
+      exclude_initiator: false # Set true for strict four-eyes prod control
+      approval_timeout_minutes: 180
