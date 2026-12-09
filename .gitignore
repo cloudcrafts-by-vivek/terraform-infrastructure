@@ -1,0 +1,18 @@
+# Local Terraform directories and state
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CI/CD temporary artifacts and WIF credentials
+gha-creds-*.json
+tfplan.bin
+tfplan.bin.sha256
+plan.txt
+approval-body.md
