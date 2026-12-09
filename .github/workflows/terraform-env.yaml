@@ -345,6 +345,10 @@ jobs:
           STATE_BUCKET: ${{ needs.plan.outputs.state_bucket }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          gcloud storage rm --ignore-not-found \
+          for obj in \
             "gs://${STATE_BUCKET}/tfplans/${RUN_ID}/${ENV_NAME}/tfplan.bin" \
-            "gs://${STATE_BUCKET}/tfplans/${RUN_ID}/${ENV_NAME}/tfplan.bin.sha256"
+            "gs://${STATE_BUCKET}/tfplans/${RUN_ID}/${ENV_NAME}/tfplan.bin.sha256"; do
+            if gcloud storage ls "${obj}" >/dev/null 2>&1; then
+              gcloud storage rm "${obj}"
+            fi
+          done
