@@ -227,7 +227,7 @@ jobs:
       contents: read
       id-token: write
       issues: write
-    uses: ./.github/workflows/_terraform-env.yml
+    uses: ./.github/workflows/terraform-env.yaml
     with:
       env: dev
       action: ${{ needs.prepare.outputs.action }}
@@ -257,7 +257,7 @@ jobs:
       contents: read
       id-token: write
       issues: write
-    uses: ./.github/workflows/_terraform-env.yml
+    uses: ./.github/workflows/terraform-env.yaml
     with:
       env: stg
       action: ${{ needs.prepare.outputs.action }}
@@ -288,7 +288,7 @@ jobs:
       contents: read
       id-token: write
       issues: write
-    uses: ./.github/workflows/_terraform-env.yml
+    uses: ./.github/workflows/terraform-env.yaml
     with:
       env: prod
       action: ${{ needs.prepare.outputs.action }}
