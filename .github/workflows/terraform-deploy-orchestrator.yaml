@@ -209,7 +209,7 @@ jobs:
           terraform validate
 
       - name: Run Trivy IaC misconfiguration scan
-        uses: aquasecurity/trivy-action@0.30.0 # Pin to full commit SHA in production
+        uses: aquasecurity/trivy-action@v0.36.0 # Pin to full commit SHA in production
         with:
           scan-type: config
           scan-ref: .
