@@ -101,7 +101,7 @@ jobs:
           [ -n "${SA_VAL}" ]           || { echo "::error::Missing WIF_SERVICE_ACCOUNT_${ENV_UPPER}"; exit 1; }
           [ -n "${PROJECT_VAL}" ]      || { echo "::error::Missing GCP_PROJECT_ID_${ENV_UPPER}"; exit 1; }
 
-          STATE_BUCKET="${BUCKET_OVERRIDE:-tf-state-${ENV_NAME}}"
+          STATE_BUCKET="${BUCKET_OVERRIDE:-tf-state-1306-${ENV_NAME}}"
           echo "state_bucket=${STATE_BUCKET}" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to GCP via WIF
