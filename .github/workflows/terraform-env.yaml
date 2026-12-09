@@ -61,7 +61,7 @@ jobs:
   plan:
     name: Plan (${{ inputs.env }})
     runs-on: ubuntu-latest
-    environment: ${{ inputs.env }}-plan
+    environment: production
     permissions:
       contents: read
       id-token: write
@@ -92,17 +92,21 @@ jobs:
         env:
           ENV_NAME: ${{ inputs.env }}
           WIF_PROVIDER_VAL: ${{ vars.WIF_PROVIDER }}
-          SA_VAL: ${{ vars[format('WIF_SERVICE_ACCOUNT_{0}', inputs.env)] }}
-          PROJECT_VAL: ${{ vars[format('GCP_PROJECT_ID_{0}', inputs.env)] }}
-          BUCKET_OVERRIDE: ${{ vars[format('TF_STATE_BUCKET_{0}', inputs.env)] }}
+          SA_VAL: ${{ vars.WIF_SERVICE_ACCOUNT }}
+          PROJECT_VAL: ${{ vars.GCP_PROJECT_ID }}
+          BUCKET_OVERRIDE: ${{ vars.TF_STATE_BUCKET }}
         run: |
-          ENV_UPPER="${ENV_NAME^^}"
           [ -n "${WIF_PROVIDER_VAL}" ] || { echo "::error::Missing WIF_PROVIDER"; exit 1; }
-          [ -n "${SA_VAL}" ]           || { echo "::error::Missing WIF_SERVICE_ACCOUNT_${ENV_UPPER}"; exit 1; }
-          [ -n "${PROJECT_VAL}" ]      || { echo "::error::Missing GCP_PROJECT_ID_${ENV_UPPER}"; exit 1; }
+          [ -n "${SA_VAL}" ]           || { echo "::error::Missing WIF_SERVICE_ACCOUNT"; exit 1; }
+          [ -n "${PROJECT_VAL}" ]      || { echo "::error::Missing GCP_PROJECT_ID"; exit 1; }
 
           STATE_BUCKET="${BUCKET_OVERRIDE:-tf-state-1306-${ENV_NAME}}"
-          echo "state_bucket=${STATE_BUCKET}" >> "$GITHUB_OUTPUT"
+          {
+            echo "wif_provider=${WIF_PROVIDER_VAL}"
+            echo "service_account=${SA_VAL}"
+            echo "project_id=${PROJECT_VAL}"
+            echo "state_bucket=${STATE_BUCKET}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to GCP via WIF
         uses: google-github-actions/auth@v3 # Pin to full commit SHA in production
